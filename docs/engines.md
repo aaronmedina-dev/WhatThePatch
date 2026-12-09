@@ -68,6 +68,7 @@ engines:
   claude-cli:
     path: ""  # Leave empty to use system PATH
     args: []  # Additional arguments (optional)
+    safe_mode: true  # Keep your plugins, hooks, MCP servers and CLAUDE.md out of reviews
     available_models:
       - "opus"
       - "sonnet"
@@ -75,6 +76,8 @@ engines:
 ```
 
 **No config.yaml setup required** - if `claude` is in your PATH and authenticated, it's ready to use.
+
+**Safe mode:** wtp runs `claude` with `--safe-mode` when your Claude Code has that flag, so your plugins, hooks, MCP servers and `CLAUDE.md` don't load during a review. Your login, model choice and permissions work as usual. Older Claude Code releases without the flag run as before. Set `safe_mode: false` if you want reviews to use your Claude Code customisations, such as instructions in `CLAUDE.md`.
 
 **Pros:**
 - Uses existing team authentication
@@ -91,6 +94,7 @@ engines:
 |---------|-------------|---------|
 | `path` | Path to claude executable | System PATH |
 | `args` | Additional CLI arguments | `[]` |
+| `safe_mode` | Run `claude` with `--safe-mode` where supported | `true` |
 | `available_models` | Models shown in `--switch-model` | `opus`, `sonnet`, `haiku` |
 
 ---

@@ -57,6 +57,16 @@ Either:
 1. Install Claude Code: https://claude.ai/code
 2. Or set the full path in config under `engines.claude-cli.path: "/path/to/claude"`
 
+### "Claude CLI failed: No messages returned from query"
+
+Claude wrote the review, but something in your Claude Code setup stopped the CLI from printing it. The usual cause is a plugin or hook that starts its own work as Claude finishes, which a headless `claude -p` run does not survive.
+
+From v1.4.1, wtp runs Claude with `--safe-mode`, which keeps plugins, hooks, MCP servers and `CLAUDE.md` out of review runs. If you still see this error:
+1. Check that your Claude Code has the flag: `claude --help | grep safe-mode`. If it prints nothing, update Claude Code.
+2. Check that `engines.claude-cli.safe_mode` isn't set to `false` in your config.
+
+Lines starting with `Warning:` before the error, such as MCP servers blocked by an enterprise policy, are not the cause.
+
 ### "codex command not found"
 
 Either:
