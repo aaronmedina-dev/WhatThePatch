@@ -34,6 +34,10 @@ engines:
     # Additional arguments to pass to claude command
     # Use --switch-model to change, or set manually: ["--model", "opus"]
     args: []
+    # Run claude with --safe-mode (where your Claude Code has it), so your
+    # plugins, hooks, MCP servers and CLAUDE.md stay out of review runs.
+    # Set to false to let reviews use them.
+    safe_mode: true
     # Available models for --switch-model (customize this list as needed)
     # These are short names used by Claude CLI (opus, sonnet, haiku)
     available_models:

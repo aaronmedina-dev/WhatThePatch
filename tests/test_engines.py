@@ -5,7 +5,11 @@ Tests cover:
 - get_engine_config_status() - checking if engines are configured
 - Engine registry and factory functions
 - API key validation (placeholder detection)
+- Claude CLI engine: safe mode, stdin and error reporting
 """
+
+import json
+import subprocess
 
 import pytest
 from unittest.mock import patch
@@ -241,3 +245,100 @@ class TestEngineBaseClass:
         assert hasattr(ClaudeAPIEngine, "DEFAULT_MODEL")
         assert hasattr(OpenAIAPIEngine, "DEFAULT_MODEL")
         assert hasattr(GeminiAPIEngine, "DEFAULT_MODEL")
+
+
+class TestClaudeCLIEngine:
+    """Tests for how the claude-cli engine runs the Claude Code CLI."""
+
+    PR_DATA = {
+        "title": "Fix chunk loading",
+        "diff": "diff --git a/app.js b/app.js\n",
+        "source_branch": "fix/chunks",
+        "target_branch": "main",
+        "description": "",
+    }
+    HELP_WITH_SAFE_MODE = "  --safe-mode   Start with all customizations disabled\n"
+    HELP_WITHOUT_SAFE_MODE = "  --settings <file-or-json>   Load additional settings\n"
+
+    @staticmethod
+    def _fake_cli(calls, help_text, review_returncode=0, review_stdout="", review_stderr=""):
+        """A stand-in for subprocess.run that answers --help and the review run."""
+        def run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            if cmd[1:] == ["--help"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=help_text, stderr="")
+            return subprocess.CompletedProcess(cmd, review_returncode, stdout=review_stdout, stderr=review_stderr)
+        return run
+
+    def _review(self, config, calls, **fake):
+        from engines.claude_cli import ClaudeCLIEngine
+
+        with patch("engines.claude_cli.shutil.which", return_value="/usr/local/bin/claude"), \
+                patch("engines.claude_cli.subprocess.run", side_effect=self._fake_cli(calls, **fake)):
+            return ClaudeCLIEngine(config).generate_review(self.PR_DATA, "JOV-1", "Review {pr_title}")
+
+    @staticmethod
+    def _review_call(calls):
+        return next((cmd, kwargs) for cmd, kwargs in calls if "-p" in cmd)
+
+    def test_review_runs_in_safe_mode_when_supported(self):
+        """The review run should use --safe-mode and no stdin when the CLI has the flag."""
+        calls = []
+        review = self._review(
+            {"path": ""}, calls,
+            help_text=self.HELP_WITH_SAFE_MODE,
+            review_stdout=json.dumps({"is_error": False, "result": "# Review"}),
+        )
+        cmd, kwargs = self._review_call(calls)
+        assert review == "# Review"
+        assert "--safe-mode" in cmd
+        assert kwargs["stdin"] is subprocess.DEVNULL
+
+    def test_review_skips_safe_mode_on_older_cli(self):
+        """A CLI without --safe-mode should be run as before."""
+        calls = []
+        self._review(
+            {"path": ""}, calls,
+            help_text=self.HELP_WITHOUT_SAFE_MODE,
+            review_stdout=json.dumps({"is_error": False, "result": "# Review"}),
+        )
+        cmd, _ = self._review_call(calls)
+        assert "--safe-mode" not in cmd
+
+    def test_safe_mode_false_skips_flag_and_probe(self):
+        """safe_mode: false should leave the flag out without asking the CLI for its help."""
+        calls = []
+        self._review(
+            {"path": "", "safe_mode": False}, calls,
+            help_text=self.HELP_WITH_SAFE_MODE,
+            review_stdout=json.dumps({"is_error": False, "result": "# Review"}),
+        )
+        assert all(cmd[1:] != ["--help"] for cmd, _ in calls)
+        cmd, _ = self._review_call(calls)
+        assert "--safe-mode" not in cmd
+
+    @pytest.mark.parametrize("error", [FileNotFoundError("claude"), subprocess.TimeoutExpired("claude", 30)])
+    def test_help_probe_failure_means_no_safe_mode(self, error):
+        """A CLI whose --help can't be read should be treated as not having --safe-mode."""
+        from engines.claude_cli import ClaudeCLIEngine
+
+        with patch("engines.claude_cli.subprocess.run", side_effect=error):
+            assert ClaudeCLIEngine({"path": ""})._isolation_args("claude") == []
+
+    def test_failure_reports_error_not_leading_warnings(self):
+        """A failed run should report the CLI's error, not the warnings printed before it."""
+        from engines import EngineError
+
+        warning = "Warning: claude.ai MCP servers blocked by enterprise policy: " + ", ".join(
+            f"claude.ai Connector {n}" for n in range(30)
+        )
+        calls = []
+        with pytest.raises(EngineError) as raised:
+            self._review(
+                {"path": ""}, calls,
+                help_text=self.HELP_WITH_SAFE_MODE,
+                review_returncode=1,
+                review_stderr=f"{warning}\nError: No messages returned from query\n",
+            )
+        assert "No messages returned from query" in str(raised.value)
+        assert "Warning:" not in str(raised.value)
